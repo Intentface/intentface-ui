@@ -8,6 +8,7 @@ import { Basic } from './composer/demos/basic';
 import { Commands } from './composer/demos/commands';
 import { Popover } from './composer/demos/popover';
 import { AskUserFlow } from './composer/demos/ask-user-flow';
+import { ListsDemo } from './composer/demos/lists';
 import { AttachmentsDemo } from './composer/demos/attachments';
 import { Controlled } from './composer/demos/controlled';
 import { Store } from './composer/demos/store';
@@ -18,6 +19,7 @@ import { Store } from './composer/demos/store';
 
 - **Chat input** — a hand-rolled contenteditable over a flat segment model: native typing and IME, inline chips, attachments.
 - **Prefix commands** — type `/`, `@`, or other prefixes to open command lists.
+- **Lists of your own** — build questions, approvals, queues and command menus with `Composer.List`, which brings the keyboard and the roles. See [Building your own lists](#building-your-own-lists).
 - **Panel** — hosts command results, live steps, or an ask-user prompt above the field.
 - **Headless** — behavior lives in `@intentface/ui`; the demos below show one way to style it, and every class in them is yours to change.
 - **Isolate it from your stream** — see [Why the composer needs isolating](#why-the-composer-needs-isolating). The editor is the most expensive thing on the page to re-render per token.
@@ -63,6 +65,28 @@ state, and shows only while its resolved content is non-empty. Gate each part on
 the state it belongs to (`commands.active`, `askUser.active`, …) and the panel
 opens and closes to match — priority is the order of your branches.
 
+A `Composer.List` needs no gate. Keep it mounted and pass `active`, and the
+panel opens and closes with it:
+
+```tsx
+<Composer.Panel>
+  <Composer.List name="commands" active={lists.commands.active}>
+    <Composer.Label />
+    <Composer.Items>
+      <Composer.Group>
+        <Composer.GroupLabel />
+        <Composer.Item value="clear">
+          <Composer.ItemIndicator />
+          <Composer.ItemAction />
+        </Composer.Item>
+      </Composer.Group>
+    </Composer.Items>
+    <Composer.Empty />
+    <Composer.Status />
+  </Composer.List>
+</Composer.Panel>
+```
+
 ## Examples
 
 ### Mention command list
@@ -94,6 +118,14 @@ skipping the last one fires `onSubmit` with `{ kind: "answers" }`. Pass a new
 `questions` array to ask again.
 
 <Demo component={<AskUserFlow />} file="primitives/composer/demos/ask-user-flow.tsx" />
+
+### Building your own lists
+
+Use `useComposerLists` inside `Composer.Root` to declare the lists that share the
+editor, and render each in a `Composer.List` with the same `name`. Here `/` opens
+commands over a question, which Enter answers with the pick or the typed text.
+
+<Demo component={<ListsDemo />} file="primitives/composer/demos/lists.tsx" />
 
 ### Attachments
 
@@ -202,6 +234,24 @@ export const askUserKeys = [
 
 <KeysTable rows={askUserKeys} />
 
+**`Composer.List` active**
+
+A list opened by a prefix has the keys of the command list above. These are the
+keys of the others:
+
+export const listKeys = [
+  { keys: "ArrowUp / ArrowDown", description: "Move through the items, from the editor too. Past either end, focus returns to the editor." },
+  { keys: "ArrowLeft / ArrowRight", description: "With grid, reach the controls in the row." },
+  { keys: "Enter / Space", description: "Choose the highlighted item. In the editor, Enter submits the answer and Space types a space." },
+  { keys: "Escape", description: "Call onActiveChange with false. Without that prop, the key passes on." },
+  { keys: "Any character", description: "Focus the editor and start typing an answer." },
+];
+
+<KeysTable rows={listKeys} />
+
+A list outside `useComposerLists` takes keys only while focus is inside it, and
+stops at both ends.
+
 On a focused button inside the composer, Enter and Space press the button.
 
 Escape goes to the first of these that applies:
@@ -255,17 +305,21 @@ root mounts and while a hidden `<Activity>` holds it. Don't size the root's own
 content from `--composer-height`, because that feeds back into the measurement.
 
 export const rootProps = [
-  { name: "onSubmit", type: "(data: ComposerSubmitData) => void | Promise<void>", description: "Fires on message submit and on ask-user answers. Discriminate on data.kind." },
+  { name: "onSubmit", type: "(data: ComposerSubmitData) => void | Promise<void>", description: "Fires on message submit, on ask-user answers, and when Enter or Submit answers an active list. Discriminate on data.kind. A list's answer has its name in data.list, its picks in data.value and the typed text in data.text, and fires even when both are empty or while isSubmitting." },
   { name: "commands", type: "ComposerCommandsMap", default: "{}", description: "Prefix → command config (kind, trigger, items, suggestion, placeholder). suggestion: false disables ghost-text completion; placeholder sets the per-prefix empty-query hint (never shown alongside a suggestion — the suggestion wins)." },
   { name: "questions", type: "AskUserQuestion[]", description: "When set to a non-empty array, asks it and flips askUser.active. A new array asks again; the same array, once answered, stays answered." },
   { name: "isSubmitting", type: "boolean", default: "false", description: "Flips Submit to a stop affordance and gates re-submits." },
-  { name: "value", type: "ComposerSnapshot", description: "Controlled editor content." },
-  { name: "defaultValue", type: "ComposerSnapshot", description: "Uncontrolled initial editor content." },
-  { name: "onValueChange", type: "(snapshot: ComposerSnapshot) => void", description: "Fires on editor updates with a fresh snapshot." },
+  { name: "value", type: "ComposerSnapshot | null", description: "The editor's content, null when empty: the message, or the text typed for the open list." },
+  { name: "defaultValue", type: "ComposerSnapshot | null", description: "The unsent message to start with." },
+  { name: "onValueChange", type: "(snapshot: ComposerSnapshot | null, details: { list: string | null }) => void", description: "Fires on editor updates. The snapshot is null once the editor is empty. list names the open list the text answers, or is null for the message." },
   { name: "store", type: "ComposerStore", default: "per-mount instance", description: "An explicit Composer.createStore() handle, whose state outlives remounts. Without one, each mount creates its own store, which goes away with it." },
 ];
 
 <PropsTable rows={rootProps} />
+
+While a list opened with `active` is open, the editor holds the answer to it.
+Without `value`, the unsent message is put aside until the list closes. With
+`value`, keep one text per `list` and pass the one that is open.
 
 export const rootAttrs = [
   { attribute: "data-composer-root", description: "The root element." },
@@ -456,6 +510,7 @@ anchored to the `Container` — flipping / shifting / sizing to stay on screen (
 **in-flow** block that grows the composer. Pass `pin` to hold the placement without
 flip/shift. `open` — whether the resolved content is non-empty — arrives as the
 `render` prop's second argument and is mirrored to `data-open`/`data-closed`; the
+panel is also closed while every `Composer.List` in it is inactive. The
 host stays mounted through its close animation (exposing
 `data-starting-style`/`data-ending-style`) and, when positioned, publishes the
 resolved `data-side`/`data-align` so the transition origin follows a flip.
@@ -483,7 +538,7 @@ export const panelAttrs = [
   { attribute: "data-open", description: "Present while the resolved content is non-empty." },
   { attribute: "data-closed", description: "Present while empty." },
   { attribute: "data-starting-style", description: "Present on the first open frame — the enter transition's from-state." },
-  { attribute: "data-ending-style", description: "Present while the close transition runs, before unmount." },
+  { attribute: "data-ending-style", description: "Present while the close transition runs, before it leaves the layout." },
   { attribute: "data-side", values: '"top" | "bottom" | "left" | "right"', description: "Resolved side when positioned (anchor) — the origin to animate from." },
   { attribute: "data-align", values: '"start" | "center" | "end"', description: "Resolved alignment when positioned." },
 ];
@@ -513,12 +568,121 @@ export const popoverProps = [
 export const popoverAttrs = [
   { attribute: "data-composer-popover", description: "The portaled popover element." },
   { attribute: "data-open", description: "Present while the resolved content is non-empty." },
-  { attribute: "data-closed", description: "Present while empty (stays mounted, holding its last position)." },
+  { attribute: "data-closed", description: "Present while empty. Out of the layout once the close transition has run." },
+  { attribute: "data-starting-style", description: "Present on the first open frame — the enter transition's from-state." },
+  { attribute: "data-ending-style", description: "Present while the close transition runs." },
   { attribute: "data-side", values: '"top" | "bottom" | "left" | "right"', description: "Resolved side — flips to \"bottom\" when there's no room above; the origin to animate from." },
   { attribute: "data-align", values: '"start" | "center" | "end"', description: "Resolved alignment along the side." },
 ];
 
 <AttributesTable rows={popoverAttrs} />
+
+### Composer.List
+
+A list of items with keyboard navigation and roles. A list named after a
+`useComposerLists` entry also uses the editor: it gets the composer's keys, and
+Enter answers it. Give each question a `key`, so that each is a new list.
+
+export const listProps = [
+  { name: "name", type: "string", description: "The useComposerLists entry this list renders. Without one, the list doesn't use the editor." },
+  { name: "active", type: "boolean", default: "true", description: "Whether the list is open." },
+  { name: "onActiveChange", type: '(active: boolean, details: { reason: "escape-key", event, trigger, cancel, isCanceled }) => void', description: "Fires when the user closes the list, never when active changes." },
+  { name: "multiple", type: "boolean", default: "false", description: "Lets more than one item be picked." },
+  { name: "value", type: "string | null, or string[] with multiple", description: "The picked item, or items. Controlled." },
+  { name: "defaultValue", type: "string | null, or string[] with multiple", description: "The initial pick. Uncontrolled." },
+  { name: "onValueChange", type: '(value, details: { reason: "item-press" | "keyboard" | "input-change", event, trigger, cancel, isCanceled }) => void', description: "Fires when a pick changes. Typing in the editor clears a single choice, with input-change." },
+  { name: "onItemHighlighted", type: '(value: string | null, details: { reason: "keyboard" | "pointer" | "none", event, trigger, cancel, isCanceled }) => void', description: "Fires when the highlight moves." },
+  { name: "onKeyDown", type: '(event, details: { origin: "list" | "editor" | "part" | "page", highlightedValue: string | null }) => void', description: "Every key meant for the list, wherever it was pressed: origin tells. A key from the page is a native event. event.preventPrimitiveHandler() skips the list's own handling." },
+  { name: "initialFocus", type: "boolean | RefObject<HTMLElement> | (() => HTMLElement | boolean | null | void)", description: "What gets the focus when the list opens: true for the first item, false for nothing, or an element. By default the first item does, unless the editor has it. Focus in a field outside the composer always stays there." },
+  { name: "grid", type: "boolean", default: "false", description: "Gives the items grid roles, so Left and Right reach the controls in a row." },
+];
+
+<PropsTable rows={listProps} />
+
+export const listAttrs = [
+  { attribute: "data-composer-list", description: "The list element. It renders only while the list is active or closing." },
+  { attribute: "data-active", description: "Present while the list is open, and absent while it closes." },
+  { attribute: "data-empty", description: "Present while it has no items and none are loading." },
+  { attribute: "data-loading", description: "Present while its useComposerLists items load." },
+  { attribute: "data-multiple", description: "Present with multiple." },
+];
+
+<AttributesTable rows={listAttrs} />
+
+### Composer.Label
+
+Names the list for screen readers. Renders `data-composer-label`. No
+part-specific props.
+
+### Composer.Items
+
+The element with the `listbox` role, or `grid` with the list's `grid` prop.
+Renders `data-composer-items`. Without a `Composer.Label`, give it an
+`aria-label`. No part-specific props.
+
+### Composer.Group
+
+Groups items under a `Composer.GroupLabel`. Renders `data-composer-group`. No
+part-specific props.
+
+### Composer.GroupLabel
+
+Names its group for screen readers. Renders `data-composer-group-label`. No
+part-specific props.
+
+### Composer.Item
+
+An item to choose. A control inside it acts for itself and doesn't choose it.
+
+export const itemProps = [
+  { name: "value", type: "string", description: "Unique in the list." },
+  { name: "disabled", type: "boolean", default: "false", description: "Skipped by the keyboard, and can't be chosen." },
+  { name: "onClick", type: '(event, details: { reason: "item-press" | "keyboard" }) => void', description: "The item was chosen, even if it was picked already. Runs before the list picks it, which event.preventPrimitiveHandler() skips. A prefix list has removed the typed prefix by now." },
+];
+
+<PropsTable rows={itemProps} />
+
+export const itemAttrs = [
+  { attribute: "data-composer-item", description: "The item element." },
+  { attribute: "data-highlighted", description: "Present while the keyboard or the pointer is on it." },
+  { attribute: "data-selected", description: "Present while it is picked." },
+  { attribute: "data-disabled", description: "Present while disabled." },
+];
+
+<AttributesTable rows={itemAttrs} />
+
+### Composer.ItemIndicator
+
+Shown while the item is picked. Hidden from screen readers, which hear the
+item's own state.
+
+export const itemIndicatorProps = [
+  { name: "keepMounted", type: "boolean", default: "false", description: "Keeps it in the DOM while the item isn't picked." },
+];
+
+<PropsTable rows={itemIndicatorProps} />
+
+export const itemIndicatorAttrs = [
+  { attribute: "data-composer-item-indicator", description: "The indicator element." },
+  { attribute: "data-selected", description: "Present while the item is picked." },
+];
+
+<AttributesTable rows={itemIndicatorAttrs} />
+
+### Composer.ItemAction
+
+A button in an item. Pressing it doesn't choose the item. Renders
+`data-composer-item-action`. No part-specific props.
+
+### Composer.Empty
+
+Shown while the list has no items and none are loading. Renders
+`data-composer-empty`. No part-specific props.
+
+### Composer.Status
+
+Announces its content when it changes, such as "Loading". Renders
+`data-composer-status`. No part-specific props.
 
 ### Composer.Command
 
@@ -627,6 +791,7 @@ export const hooks = [
   { name: "useComposerStore", type: "(store, selector?) => Selected", description: "Same, for an explicit createStore() handle — the outside-the-tree twin." },
   { name: "useComposerController", type: "() => ComposerEditorState", description: "The nearest composer's imperative editor controls (focus, insert, clear, …)." },
   { name: "useComposerSubmit", type: "(options) => ComposerSubmitState", description: "Computes Submit's disabled/generating/onClick; auto-disables while empty or submitting; aborts on Escape inside the composer." },
+  { name: "useComposerLists", type: "(entries) => { [name]: { active, items, query, loading, insertChip, close } }", description: "Declares the lists that use the composer's editor. One is active at a time, the first open one. An entry opens from a prefix with a rule (\"doc-start\" or \"word-boundary\"), or from active. It also takes items (an array, or a function of the query and a signal), disabled, and with a prefix suggestion and placeholder." },
   { name: "useCommandListItems", type: "() => { items, state }", description: "The resolved items and load state inside a Command. Throws outside one." },
 ];
 
