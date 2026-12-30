@@ -4,9 +4,18 @@
 // (command registry, editor-update reporting, container measuring) and the
 // small hooks the parts build on. Not consumer API.
 
-import { createContext, type RefObject, use, useCallback, useEffect, useRef } from "react";
+import {
+  createContext,
+  type RefObject,
+  use,
+  useCallback,
+  useEffect,
+  useInsertionEffect,
+  useRef,
+} from "react";
 import { useIsomorphicLayoutEffect } from "../internal/iso-layout-effect";
 import { createDragHandlers } from "./attachments-machine";
+import { type ListRegistry, readSnapshot } from "./list-registry";
 import type { RegisteredPrefix } from "./prefix-detection";
 import type { ComposerCommandsMap, ComposerSnapshot, RegisteredEditor } from "./types";
 
@@ -55,16 +64,16 @@ export const useComposerInternals = (): ComposerInternalsValue => {
 // file intake, and the controlled/uncontrolled snapshot bridge.
 // ---------------------------------------------------------------------------
 
-export const useCommandRegistry = (commands: ComposerCommandsMap) => {
+export const useCommandRegistry = (commands: ComposerCommandsMap, lists: ListRegistry) => {
   const registryRef = useAsRef(commands);
 
   const getRegisteredPrefixes = useCallback((): RegisteredPrefix[] => {
-    const result: RegisteredPrefix[] = [];
+    const result: RegisteredPrefix[] = lists.getPrefixes();
     for (const [prefix, entry] of Object.entries(registryRef.current)) {
       result.push({ prefix, triggerRule: entry.trigger });
     }
     return result;
-  }, []);
+  }, [lists]);
 
   return { getRegisteredPrefixes };
 };
@@ -107,20 +116,26 @@ export const useDragDropFiles = ({
 
 export const useComposerSnapshot = ({
   editorRef,
+  lists,
   defaultValue,
   value,
   onValueChange,
 }: {
   editorRef: RefObject<RegisteredEditor | null>;
-  defaultValue?: ComposerSnapshot;
-  value?: ComposerSnapshot;
-  onValueChange?: (snapshot: ComposerSnapshot) => void;
+  lists: ListRegistry;
+  defaultValue?: ComposerSnapshot | null;
+  value?: ComposerSnapshot | null;
+  onValueChange?: (snapshot: ComposerSnapshot | null, details: { list: string | null }) => void;
 }): { reportEditorUpdate: () => void } => {
   const isControlled = value !== undefined;
   const lastAppliedRef = useRef<ComposerSnapshot | null>(null);
+  const valueRef = useAsRef(value);
   const initializedRef = useRef(false);
 
   const onValueChangeRef = useAsRef(onValueChange);
+
+  // Before every layout effect: a list opening in this commit reads it in its own.
+  useInsertionEffect(() => lists.setTextControlled(isControlled), [lists, isControlled]);
 
   useEffect(() => {
     const editor = editorRef.current;
@@ -128,27 +143,29 @@ export const useComposerSnapshot = ({
     if (defaultValue) {
       // Before applying: the apply reports, and the report records the snapshot the host echoes.
       lastAppliedRef.current = defaultValue;
-      editor.applySnapshot(defaultValue);
+      lists.applyDefaultValue(defaultValue);
     }
     initializedRef.current = true;
-  }, [editorRef, defaultValue]);
+  }, [editorRef, lists, defaultValue]);
 
-  useEffect(() => {
-    if (!isControlled) return;
+  useIsomorphicLayoutEffect(() => {
     const editor = editorRef.current;
-    if (!editor || !value) return;
-    if (lastAppliedRef.current === value) return;
-    lastAppliedRef.current = value;
-    editor.applySnapshot(value);
+    if (!isControlled || !editor) return;
+    editor.whenComposed(() => {
+      const next = valueRef.current;
+      if (next === undefined || lastAppliedRef.current === next) return;
+      lastAppliedRef.current = next;
+      editor.applySnapshot(next);
+    });
   }, [editorRef, isControlled, value]);
 
   const reportEditorUpdate = useCallback(() => {
     const editor = editorRef.current;
     if (!editor || !onValueChangeRef.current) return;
-    const snapshot = editor.getSnapshot();
+    const snapshot = readSnapshot(editor);
     lastAppliedRef.current = snapshot;
-    onValueChangeRef.current(snapshot);
-  }, [editorRef]);
+    onValueChangeRef.current(snapshot, { list: lists.getTextOwner() });
+  }, [editorRef, lists]);
 
   return { reportEditorUpdate };
 };

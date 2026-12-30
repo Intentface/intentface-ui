@@ -213,3 +213,57 @@ const decideQuestionKey = (
 
 const isPrintable = ({ key, ctrlKey, metaKey, altKey }: KeyPress) =>
   key.length === 1 && !ctrlKey && !metaKey && !altKey;
+
+// ---------------------------------------------------------------------------
+// Composer.List: the keys of a list without a prefix. A prefix list's keys are the
+// editor's (decideEditorKey).
+// ---------------------------------------------------------------------------
+
+/** Where a key a list hears was pressed. */
+export type ListKeyOrigin =
+  | "list"
+  | "editor"
+  /** Another part of the composer, such as a button. */
+  | "part"
+  /** The page itself, or a focusable element around the composer. */
+  | "page";
+
+export type ListKeyFacts = {
+  origin: ListKeyOrigin;
+  /** A control inside an item or beside the items has focus. */
+  onControl: boolean;
+  highlighted: boolean;
+  usesEditor: boolean;
+  grid: boolean;
+  canClose: boolean;
+};
+
+export type ListKeyAction =
+  | { type: "close" }
+  | { type: "navigate"; direction: 1 | -1 }
+  | { type: "navigate-row"; direction: 1 | -1 }
+  | { type: "choose" }
+  | { type: "type-answer"; character: string };
+
+export const decideListKey = (press: KeyPress, facts: ListKeyFacts): ListKeyAction | null => {
+  if (press.composing || press.handled) return null;
+  const { key } = press;
+  const { origin } = facts;
+  const vertical = VERTICAL_ARROWS[key];
+  const horizontal = HORIZONTAL_ARROWS[key];
+
+  if (key === "Escape") return facts.canClose ? { type: "close" } : null;
+  if (origin === "editor") return vertical ? { type: "navigate", direction: vertical } : null;
+  if (!facts.highlighted) return null;
+  if (vertical) return { type: "navigate", direction: vertical };
+  if (horizontal && facts.grid && origin === "list") {
+    return { type: "navigate-row", direction: horizontal };
+  }
+  if (key === "Enter" || key === " ") {
+    return origin === "part" || facts.onControl ? null : { type: "choose" };
+  }
+  return facts.usesEditor && isPrintable(press) ? { type: "type-answer", character: key } : null;
+};
+
+export const isField = (target: EventTarget | null) =>
+  target instanceof Element && target.closest(FIELD) !== null;

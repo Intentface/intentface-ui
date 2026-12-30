@@ -35,6 +35,7 @@ const createFakeEditor = (
     deleteTrigger: record("deleteTrigger"),
     closeCommands: record("closeCommands"),
     dismissCommands: record("dismissCommands"),
+    whenComposed: (run) => run(),
     ...overrides,
   };
   return { editor, calls };

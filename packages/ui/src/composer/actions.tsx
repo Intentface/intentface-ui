@@ -11,7 +11,7 @@ import type { PrimitiveProps } from "../internal/primitive-props";
 import { useRenderElement } from "../internal/render/useRenderElement";
 import { openStateMapping } from "../internal/state-mappings";
 import { useAsRef } from "./internals";
-import { useComposer, useComposerContextStore } from "./store";
+import { useComposer, useComposerContextStore, useLists } from "./store";
 
 // ---------------------------------------------------------------------------
 // Context window — content-driven strip, open while it has content and no panel
@@ -34,9 +34,11 @@ export const ComposerContextWindow = ({
 }: ComposerContextWindowProps) => {
   // Yield while any native panel is active — the strip slides back out once they
   // close. (Union of the native slices; no central registry.)
-  const anyPanelActive = useComposer(
+  const isListActive = useLists((lists) => lists.active !== null);
+  const isBuiltInActive = useComposer(
     (composer) => composer.commands.active || composer.askUser.active,
   );
+  const anyPanelActive = isBuiltInActive || isListActive;
   const hasContent = Children.toArray(children).length > 0;
   const open = hasContent && !anyPanelActive;
 
