@@ -166,6 +166,20 @@ describe.each(NAMES)("%s with a Composer.List", (surface) => {
     );
     expect(getSurface().hidden).toBe(false);
   });
+
+  test("keeps removed content only until it has closed", async () => {
+    const Wrapper = Surface[surface];
+    const Gated = ({ shown }: { shown: boolean }) => (
+      <Composer.Root onSubmit={() => {}}>
+        <Wrapper>{shown && <p>Steps</p>}</Wrapper>
+      </Composer.Root>
+    );
+    const { rerender } = render(<Gated shown />);
+    rerender(<Gated shown={false} />);
+    expect(screen.getByText("Steps")).toBeTruthy();
+    await flushFrames();
+    expect(screen.queryByText("Steps")).toBeNull();
+  });
 });
 
 describe("two lists in one Panel", () => {

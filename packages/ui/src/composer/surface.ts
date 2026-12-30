@@ -32,9 +32,9 @@ export const SurfaceContext = createContext<SurfaceContextValue | null>(null);
 // and "pending" when it appears later.
 type Phase = "initial" | "pending" | "settled";
 
-type ListSummary = { allInactive: boolean; current: string | null };
+type ListSummary = { allInactive: boolean; currentList: string | null };
 
-const NO_LISTS: ListSummary = { allInactive: false, current: null };
+const NO_LISTS: ListSummary = { allInactive: false, currentList: null };
 
 export const useSurface = (
   store: ComposerStore,
@@ -71,9 +71,9 @@ export const useSurface = (
     const summarize = () =>
       setLists((previous) => {
         const allInactive = areAllInactive(activeById.current);
-        const current = activeById.current.get(id) ? id : previous.current;
-        const isSame = previous.allInactive === allInactive && previous.current === current;
-        return isSame ? previous : { allInactive, current };
+        const currentList = activeById.current.get(id) ? id : previous.currentList;
+        const isSame = previous.allInactive === allInactive && previous.currentList === currentList;
+        return isSame ? previous : { allInactive, currentList };
       });
 
     activeById.current.set(id, active);
@@ -85,17 +85,21 @@ export const useSurface = (
   }, []);
 
   const lastContent = useRef(content);
-  if (hasContent) lastContent.current = content;
+  useIsomorphicLayoutEffect(() => {
+    if (hasContent) lastContent.current = content;
+  }, [hasContent, content]);
+
+  const closingContent = mounted ? lastContent.current : null;
 
   const isShown = phase === "settled" && mounted;
   const context = useMemo<SurfaceContextValue>(
     () => ({
       isShown,
       isEmptied: !hasContent,
-      currentList: lists.current,
+      currentList: lists.currentList,
       reportList,
     }),
-    [isShown, hasContent, lists.current, reportList],
+    [isShown, hasContent, lists.currentList, reportList],
   );
 
   return {
@@ -105,7 +109,7 @@ export const useSurface = (
     open: phase === "settled" && isOpening,
     transitionStatus,
     isRendered: hasContent || mounted,
-    rendered: hasContent || mounted ? lastContent.current : null,
+    rendered: hasContent ? content : closingContent,
   };
 };
 

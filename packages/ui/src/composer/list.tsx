@@ -165,7 +165,9 @@ export const ComposerList = <Multiple extends boolean | undefined = false>({
     grid,
   };
   const lastActive = useRef(live);
-  if (isActive) lastActive.current = live;
+  useIsomorphicLayoutEffect(() => {
+    if (isActive) lastActive.current = live;
+  });
   const { isMultiple, isLoading, ...shown } = isActive ? live : lastActive.current;
 
   const elementRef = useRef<HTMLDivElement | null>(null);
