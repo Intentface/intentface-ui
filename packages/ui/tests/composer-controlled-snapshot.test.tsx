@@ -24,7 +24,7 @@ const EchoingHost = ({
   defaultValue?: ComposerSnapshot;
   onReport: () => void;
 }) => {
-  const [value, setValue] = useState(initial);
+  const [value, setValue] = useState<ComposerSnapshot | null | undefined>(initial);
   return (
     <>
       <Composer.Root

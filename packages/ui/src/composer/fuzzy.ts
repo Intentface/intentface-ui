@@ -2,7 +2,7 @@
 // every matched character scores, with bonuses for adjacency and word-boundary
 // hits, normalized by query length. Returns 0 when the query can't be matched.
 
-import type { CommandItemData } from "./types";
+type FilterableItem = { value: string; label?: string; keywords?: string };
 
 export const fuzzyScore = (query: string, target: string): number => {
   if (!query) return 1;
@@ -32,10 +32,13 @@ export const fuzzyScore = (query: string, target: string): number => {
   return queryIndex === lowerQuery.length ? score / lowerQuery.length : 0;
 };
 
-export const filterArrayItems = (items: CommandItemData[], query: string): CommandItemData[] => {
+export const filterArrayItems = <Item extends FilterableItem>(
+  items: Item[],
+  query: string,
+): Item[] => {
   if (!query) return items;
   // Score and filter in a single pass, then sort by score.
-  const scored: { item: CommandItemData; score: number }[] = [];
+  const scored: { item: Item; score: number }[] = [];
   for (const item of items) {
     const target = `${item.label ?? item.value ?? ""} ${item.keywords ?? ""}`.trim();
     const score = fuzzyScore(query, target);

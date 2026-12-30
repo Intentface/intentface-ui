@@ -17,7 +17,7 @@ import type { ChipData } from "../chip-markdown";
 import type { PrimitiveProps } from "../internal/primitive-props";
 import { useRenderElement } from "../internal/render/useRenderElement";
 import type { ComposerSubmitOn } from "./keyboard";
-import { useComposer, useComposerContextStore } from "./store";
+import { useComposer, useComposerContextStore, useLists } from "./store";
 import { useComposerEditor } from "./use-composer-editor";
 
 export type ComposerTextareaState = {
@@ -114,6 +114,7 @@ export const ComposerTextarea = ({
   // the store mirrors the command machinery already maintains.
   const commandsActive = useComposer((composer) => composer.commands.active);
   const activeOptionId = useComposer((composer) => composer.commands.activeOptionId);
+  const popup = useLists((lists) => lists.popup);
   const { attachRoot, editableProps, chipPortals, hasContent, isComposing, serializedText } =
     useComposerEditor({
       disabled,
@@ -159,8 +160,8 @@ export const ComposerTextarea = ({
         // these references are the ONLY field↔list association AT perceives.
         aria-autocomplete="list"
         aria-haspopup="listbox"
-        aria-controls={commandsActive ? store.listboxId : undefined}
-        aria-activedescendant={activeOptionId ?? undefined}
+        aria-controls={commandsActive ? store.listboxId : popup?.listboxId}
+        aria-activedescendant={activeOptionId ?? popup?.optionId ?? undefined}
         data-composer-editor=""
         spellCheck={spellCheck}
         autoCapitalize={autoCapitalize}

@@ -46,6 +46,12 @@ import {
   decideComposerKey,
   toKeyPress,
 } from "./keyboard";
+import {
+  createListRegistry,
+  EMPTY_LISTS,
+  type ListRegistry,
+  type ListRegistrySnapshot,
+} from "./list-registry";
 import type {
   AskUserQuestion,
   ComposerEditorHandle,
@@ -217,6 +223,9 @@ export type ComposerStore = {
   // Invokes the active list's current selection. Registered by the mounted
   // CommandList via a callback ref (commit-time), not an effect.
   commandSelectRef: RefObject<(() => void) | null>;
+  // Not consumer API: Composer.List and useComposerLists.
+  lists: ListRegistry;
+  registerSurface: (ref: RefObject<HTMLElement | null>) => () => void;
 };
 
 // Enter and Composer.Submit send through the store, not a native submit, so a
@@ -399,8 +408,25 @@ export const createComposerStore = (): ComposerStore => {
     const active = root?.ownerDocument.activeElement;
     if (!root || !active) return false;
     if (root.contains(active) || optionsRef.current?.getElement()?.contains(active)) return false;
+    if (lists.isInList(active)) return false;
+    if ([...surfaces].some((surface) => surface.current?.contains(active))) return false;
     return classifyStrayKey(active, root) === null;
   };
+
+  const surfaces = new Set<RefObject<HTMLElement | null>>();
+  const registerSurface = (ref: RefObject<HTMLElement | null>) => {
+    surfaces.add(ref);
+    return () => {
+      surfaces.delete(ref);
+    };
+  };
+
+  const lists = createListRegistry({
+    editorRef,
+    controller,
+    rootRef,
+    isFocusOutside: isFocusHeldElsewhere,
+  });
 
   // The execute half of the ask-user flow: replay a transition's effects
   // against the editor controller, the options handle, and the submit
@@ -524,6 +550,7 @@ export const createComposerStore = (): ComposerStore => {
   // control itself otherwise.
   const listenForStrayKeys = (ownerDocument: Document) => {
     const handleStrayKey = (event: KeyboardEvent) => {
+      if (lists.handleStrayKeyDown(event)) return;
       const origin = classifyStrayKey(event.target, rootRef.current);
       if (!origin) return;
       const action = decideComposerKey(toKeyPress(event), readKeyState(), origin);
@@ -574,6 +601,14 @@ export const createComposerStore = (): ComposerStore => {
   const submit = async () => {
     if (flow.phase === "asking") {
       dispatchAskUser({ type: "continue-step", freeText: controller.getText() });
+      return;
+    }
+
+    const answer = lists.readAnswer();
+    if (answer) {
+      const text = controller.serialize().text.trim();
+      lists.clearAnswerText();
+      await onSubmitRef.current?.({ kind: "list", ...answer, text, files: [] });
       return;
     }
 
@@ -634,6 +669,7 @@ export const createComposerStore = (): ComposerStore => {
     dispatchAttachments({ type: "reset" });
     flow = IDLE_FLOW;
     commandSelectRef.current = null;
+    lists.reset();
     snapshot = initialSnapshot;
     notify();
   };
@@ -679,6 +715,8 @@ export const createComposerStore = (): ComposerStore => {
     onSubmitRef,
     stopGeneratingRef,
     commandSelectRef,
+    lists,
+    registerSurface,
   };
 };
 
@@ -722,6 +760,16 @@ export const useComposerStore = <Selected = ComposerState>(
 export const useComposerContent = () => {
   const store = useComposerContextStore();
   return useSyncExternalStore(store.subscribe, store.getContentSnapshot, store.getContentSnapshot);
+};
+
+// Internal: the lists' state. The selected value must keep its identity between changes.
+export const useLists = <Selected>(selector: (lists: ListRegistrySnapshot) => Selected) => {
+  const { lists } = useComposerContextStore();
+  return useSyncExternalStore(
+    lists.subscribe,
+    () => selector(lists.getSnapshot()),
+    () => selector(EMPTY_LISTS),
+  );
 };
 
 // Subscribe to composer state from inside the tree. With a selector, the

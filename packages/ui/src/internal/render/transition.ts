@@ -354,5 +354,5 @@ export const useOpenTransition = (
     },
   });
 
-  return { mounted, transitionStatus, height };
+  return { mounted, setMounted, transitionStatus, height };
 };

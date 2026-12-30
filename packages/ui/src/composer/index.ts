@@ -12,6 +12,26 @@ export { useComposerController } from "./controller";
 export { filterArrayItems, fuzzyScore, suggestionRemainder } from "./fuzzy";
 export * as Composer from "./index.parts";
 export type { ComposerSubmitOn } from "./keyboard";
+export type {
+  ComposerEmptyProps,
+  ComposerGroupLabelProps,
+  ComposerGroupProps,
+  ComposerItemActionProps,
+  ComposerItemIndicatorProps,
+  ComposerItemIndicatorState,
+  ComposerItemProps,
+  ComposerItemState,
+  ComposerItemsProps,
+  ComposerLabelProps,
+  ComposerListChooseReason,
+  ComposerListKeyDownDetails,
+  ComposerListProps,
+  ComposerListState,
+  ComposerListValueChangeReason,
+  ComposerStatusProps,
+} from "./list";
+export type { ComposerListHighlightReason, ComposerListInitialFocus } from "./list-items";
+export type { ListKeyDownEvent as ComposerListKeyDownEvent } from "./list-registry";
 export type { ComposerPanelProps } from "./panel";
 export type { ComposerPlaceholderProps } from "./placeholder";
 export type { ComposerPopoverProps } from "./popover";
@@ -52,6 +72,8 @@ export type {
   ComposerCommandsItems,
   ComposerCommandsMap,
   ComposerEditorHandle,
+  ComposerListSubmit,
+  ComposerListValue,
   ComposerMessageSubmit,
   ComposerSnapshot,
   ComposerSubmitData,
@@ -65,3 +87,13 @@ export type {
   UseComposerEditorResult,
 } from "./use-composer-editor";
 export { useComposerEditor } from "./use-composer-editor";
+export type {
+  ComposerActiveListEntry,
+  ComposerListEntry,
+  ComposerListItem,
+  ComposerListItems,
+  ComposerListResult,
+  ComposerListResults,
+  ComposerPrefixListEntry,
+} from "./use-composer-lists";
+export { useComposerLists } from "./use-composer-lists";

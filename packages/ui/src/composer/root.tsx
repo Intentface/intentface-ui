@@ -8,6 +8,8 @@
 
 import { useEffect, useId, useMemo, useSyncExternalStore } from "react";
 import type { PrimitiveProps } from "../internal/primitive-props";
+import { makeEventPreventable } from "../internal/render/mergeProps";
+import type { PreventableEvent } from "../internal/render/types";
 import { useRefWithInit } from "../internal/render/useRefWithInit";
 import { useRenderElement } from "../internal/render/useRenderElement";
 import {
@@ -41,9 +43,12 @@ export type ComposerRootProps = Omit<PrimitiveProps<"div", ComposerRootState>, "
   isSubmitting?: boolean;
   commands?: ComposerCommandsMap;
   questions?: AskUserQuestion[];
-  defaultValue?: ComposerSnapshot;
-  value?: ComposerSnapshot;
-  onValueChange?: (snapshot: ComposerSnapshot) => void;
+  /** The unsent message to start with. */
+  defaultValue?: ComposerSnapshot | null;
+  /** The editor's content, null when empty: the message, or the text typed for the open list. */
+  value?: ComposerSnapshot | null;
+  /** `list` names the open list the text answers, or is null for the message. */
+  onValueChange?: (snapshot: ComposerSnapshot | null, details: { list: string | null }) => void;
   /** Explicit Composer.createStore() handle; defaults to a per-mount instance. */
   store?: ComposerStore;
 };
@@ -118,7 +123,7 @@ export const ComposerRoot = ({
     [store],
   );
 
-  const { getRegisteredPrefixes } = useCommandRegistry(commands);
+  const { getRegisteredPrefixes } = useCommandRegistry(commands, store.lists);
 
   useDragDropFiles({
     rootRef,
@@ -129,6 +134,7 @@ export const ComposerRoot = ({
 
   const { reportEditorUpdate } = useComposerSnapshot({
     editorRef: store.editorRef,
+    lists: store.lists,
     defaultValue,
     value,
     onValueChange,
@@ -144,7 +150,9 @@ export const ComposerRoot = ({
   // React bubbles keys from portaled parts (a positioned Panel) here too; a
   // consumer's onKeyDown can skip it with preventPrimitiveHandler().
   const handleKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
-    if (store.handleKeyDown(event.nativeEvent)) event.preventDefault();
+    const preventable = makeEventPreventable(event as PreventableEvent<typeof event>);
+    const isTaken = preventable.primitiveHandlerPrevented || store.lists.handleKeyDown(preventable);
+    if (!isTaken && store.handleKeyDown(event.nativeEvent)) event.preventDefault();
     // Popups from other libraries close on any Escape that reaches them, handled or not.
     // Their document listener can share React's target, as when Next.js hydrates the
     // document, and only stopImmediatePropagation skips a listener on the same target.

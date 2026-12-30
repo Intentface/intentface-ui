@@ -56,10 +56,13 @@ export type RegisteredEditor = ComposerEditorHandle & {
   /** The editable root element — event scoping and badge queries anchor to it. */
   getRootElement: () => HTMLElement | null;
   getSnapshot: () => ComposerSnapshot;
-  applySnapshot: (snapshot: ComposerSnapshot) => void;
+  /** Replace the content; null empties it. Leaves focus where it is. */
+  applySnapshot: (snapshot: ComposerSnapshot | null) => void;
+  /** Run now, or once the IME composition in progress has been committed. */
+  whenComposed: (run: () => void) => void;
   /** Replace the active trigger token with a chip, plus a trailing space unless one follows. */
   insertChipAtTrigger: (chip: ChipData) => void;
-  /** Remove the active trigger token (execute-kind command selections). */
+  /** Remove the active trigger token (execute-kind command selections). A chip inserted before the next edit still takes its place. */
   deleteTrigger: () => void;
   /** Close the command popup state after a selection committed. */
   closeCommands: () => void;
@@ -106,6 +109,8 @@ export type ComposerMessageSubmit = {
   kind: "message";
   text: string;
   files: AttachmentItem[];
+  list?: undefined;
+  value?: undefined;
 };
 
 export type ComposerAnswerEntry =
@@ -117,9 +122,26 @@ export type ComposerAnswerEntry =
 export type ComposerAnswersSubmit = {
   kind: "answers";
   answers: ComposerAnswerEntry[];
+  list?: undefined;
+  value?: undefined;
 };
 
-export type ComposerSubmitData = ComposerMessageSubmit | ComposerAnswersSubmit;
+/** A list's picks: the items' values with `multiple`, otherwise one value or null. */
+export type ComposerListValue<Multiple extends boolean | undefined = boolean> =
+  Multiple extends true ? string[] : string | null;
+
+/** The answer to an open `useComposerLists` list, sent with Enter or Composer.Submit. */
+export type ComposerListSubmit = {
+  kind: "list";
+  /** The list's name. */
+  list: string;
+  value: ComposerListValue;
+  text: string;
+  /** Always empty: the attachments stay for the next message. */
+  files: AttachmentItem[];
+};
+
+export type ComposerSubmitData = ComposerMessageSubmit | ComposerAnswersSubmit | ComposerListSubmit;
 
 export type ComposerCommandsItems =
   | CommandItemData[]

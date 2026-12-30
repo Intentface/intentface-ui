@@ -24,6 +24,8 @@ import {
 import { createPortal } from "react-dom";
 import { Chip } from "../chip/index";
 import { type ChipData, parseChipSegments } from "../chip-markdown";
+import { makeEventPreventable } from "../internal/render/mergeProps";
+import type { PreventableEvent } from "../internal/render/types";
 import { useRefWithInit } from "../internal/render/useRefWithInit";
 import {
   documentToDomSpec,
@@ -141,6 +143,25 @@ const createEditorEngine = (getDependencies: () => EngineDependencies) => {
   let version = 0;
   const listeners = new Set<() => void>();
   let detachSelectionListener: (() => void) | null = null;
+  let afterComposition: (() => void)[] = [];
+  // The input event being handled: what separates typing from the app's own edits.
+  let typingEvent: Event | null = null;
+  // Where the last deleteTrigger removed its token, until the next edit.
+  let removedTrigger: { doc: SegmentDoc; start: number; end: number } | null = null;
+  // Chromium focuses the editor when a selection is set in it, so content the app or a list
+  // applies leaves the caret alone unless the editor already has focus.
+  let keepsFocus = false;
+  const canMoveSelection = () =>
+    root !== null && (!keepsFocus || root.ownerDocument.activeElement === root);
+
+  const runAsTyping = (event: Event, run: () => void) => {
+    typingEvent = event;
+    try {
+      run();
+    } finally {
+      typingEvent = null;
+    }
+  };
 
   const bumpVersion = () => {
     version += 1;
@@ -158,6 +179,7 @@ const createEditorEngine = (getDependencies: () => EngineDependencies) => {
   ) => {
     const { store, getRegisteredPrefixes, reportEditorUpdate, options } = getDependencies();
 
+    if (docChanged) removedTrigger = null;
     doc = nextDoc;
     caret = nextCaret;
     chipRegistry = new Map(
@@ -185,6 +207,9 @@ const createEditorEngine = (getDependencies: () => EngineDependencies) => {
       askUser.optionsRef.current?.clearHighlight();
     }
     mirrorCommandState();
+    if (docChanged && typingEvent && plainText.trim().length > 0) {
+      store.lists.handleTyping(typingEvent);
+    }
 
     if (docChanged) {
       options.onValueChange?.(plainText);
@@ -219,15 +244,20 @@ const createEditorEngine = (getDependencies: () => EngineDependencies) => {
           }
         : null,
     );
-    if (changed) writeCaretToDom(root, caret.start, caret.end);
+    if (changed && canMoveSelection()) writeCaretToDom(root, caret.start, caret.end);
+    getDependencies().store.lists.syncHint();
   };
 
   const mirrorCommandState = () => {
-    getDependencies().store.setCommands({
-      active: commandState.isOpen,
-      trigger: commandState.trigger,
-      query: commandState.query,
-    });
+    const { store } = getDependencies();
+    const { isOpen, trigger, query } = commandState;
+    const isListPrefix = isOpen && store.lists.ownsPrefix(trigger);
+    store.lists.setToken(isListPrefix ? { trigger, query } : { trigger: null, query: "" });
+    store.setCommands(
+      isListPrefix
+        ? { active: false, trigger: null, query: "" }
+        : { active: isOpen, trigger, query },
+    );
   };
 
   // --- Programmatic pipeline — every model-initiated edit renders the
@@ -242,10 +272,10 @@ const createEditorEngine = (getDependencies: () => EngineDependencies) => {
     );
     if (root) {
       chipElements = renderDocumentToDom(root, nextDoc);
-      writeCaretToDom(root, caretPosition);
+      if (canMoveSelection()) writeCaretToDom(root, caretPosition);
     }
     commit(nextDoc, { start: caretPosition, end: caretPosition }, change, true);
-    if (root) scrollCaretIntoView(root);
+    if (root && canMoveSelection()) scrollCaretIntoView(root);
   };
 
   const spliceAndApply = (from: number, to: number, insert: SegmentDoc) => {
@@ -387,12 +417,12 @@ const createEditorEngine = (getDependencies: () => EngineDependencies) => {
     if (plan.kind === "native") return;
     event.preventDefault();
     if (plan.kind === "block") return;
-    spliceAndApply(plan.from, plan.to, plan.insert);
+    runAsTyping(event, () => spliceAndApply(plan.from, plan.to, plan.insert));
   };
 
   const handleInput = (event: Event) => {
     if (isComposing || (event as InputEvent).isComposing) return;
-    syncFromDom();
+    runAsTyping(event, syncFromDom);
   };
 
   // Composition flips are version-bumped so React re-renders: the textarea
@@ -404,9 +434,9 @@ const createEditorEngine = (getDependencies: () => EngineDependencies) => {
     bumpVersion();
   };
 
-  const handleCompositionEnd = () => {
+  const handleCompositionEnd = (event: Event) => {
     isComposing = false;
-    syncFromDom();
+    runAsTyping(event, syncFromDom);
     // A cancelled composition leaves no diff → no commit → no bump; bump
     // explicitly so the overlay can return on an empty editor.
     bumpVersion();
@@ -421,6 +451,10 @@ const createEditorEngine = (getDependencies: () => EngineDependencies) => {
         insertedLength: 0,
       });
     }
+
+    const pending = afterComposition;
+    afterComposition = [];
+    for (const run of pending) run();
   };
 
   // The editor's own layer only; the question's and generation's keys are
@@ -438,15 +472,20 @@ const createEditorEngine = (getDependencies: () => EngineDependencies) => {
 
     switch (action.type) {
       case "command-select": {
-        store.commandSelectRef.current?.();
+        const list = store.lists.getPrefixHandle();
+        if (list) list.choose();
+        else store.commandSelectRef.current?.();
         return;
       }
       case "command-close": {
-        closeCommands();
+        const isCancelled = store.lists.getPrefixHandle()?.close(event) === false;
+        if (!isCancelled) closeCommands();
         return;
       }
       case "command-navigate": {
-        store.moveHighlight(action.direction);
+        const list = store.lists.getPrefixHandle();
+        if (list) list.navigate(action.direction, event);
+        else store.moveHighlight(action.direction);
         return;
       }
       case "command-caret": {
@@ -483,7 +522,7 @@ const createEditorEngine = (getDependencies: () => EngineDependencies) => {
         // dismiss it like Escape (with re-entry suppression) before inserting,
         // so the popup doesn't linger under the new line.
         if (commandState.isOpen) closeCommands();
-        insertPlainText("\n");
+        runAsTyping(event, () => insertPlainText("\n"));
         return;
       }
     }
@@ -504,6 +543,7 @@ const createEditorEngine = (getDependencies: () => EngineDependencies) => {
 
   const handleFocus = () => {
     getDependencies().store.getSnapshot().askUser.optionsRef.current?.clearHighlight();
+    getDependencies().store.lists.handleEditorFocus();
     if (!root) return;
     const ownerDocument = root.ownerDocument;
     ownerDocument.addEventListener("selectionchange", handleSelectionChange);
@@ -551,7 +591,7 @@ const createEditorEngine = (getDependencies: () => EngineDependencies) => {
       insert = truncateToFit(insert, room);
       if (documentLength(insert) === 0) return;
     }
-    spliceAndApply(start, end, insert);
+    runAsTyping(event, () => spliceAndApply(start, end, insert));
   };
 
   // Copy/cut emit chip markdown (the wire format) — native copy would degrade
@@ -595,23 +635,40 @@ const createEditorEngine = (getDependencies: () => EngineDependencies) => {
         __brand: "ComposerSnapshot",
       }) as ComposerSnapshot,
     applySnapshot: (snapshot) => {
-      const snapshotDoc = snapshot.__doc as { content?: SnapshotParagraphNode[] };
-      const nextDoc = segmentsFromParagraphJSON(snapshotDoc.content ?? []);
+      const snapshotDoc = snapshot?.__doc as { content?: SnapshotParagraphNode[] } | undefined;
+      const nextDoc = segmentsFromParagraphJSON(snapshotDoc?.content ?? []);
       const previousLength = documentLength(doc);
-      applyDocument(nextDoc, documentLength(nextDoc), {
-        rangeStart: 0,
-        rangeEnd: previousLength,
-        insertedLength: documentLength(nextDoc),
-      });
+      if (previousLength === 0 && nextDoc.length === 0) return;
+      keepsFocus = true;
+      try {
+        applyDocument(nextDoc, documentLength(nextDoc), {
+          rangeStart: 0,
+          rangeEnd: previousLength,
+          insertedLength: documentLength(nextDoc),
+        });
+      } finally {
+        keepsFocus = false;
+      }
+    },
+    whenComposed: (run) => {
+      if (isComposing) afterComposition.push(run);
+      else run();
     },
     // Replace the active trigger token with the chip, plus a trailing space
     // so the user can keep typing — unless one already follows.
     insertChipAtTrigger: (chip) => {
-      const from = commandState.triggerStartPosition;
-      const to = commandState.isOpen ? commandState.triggerEndPosition : caret.start;
+      const openToken = commandState.isOpen
+        ? {
+            doc,
+            start: commandState.triggerStartPosition,
+            end: commandState.triggerEndPosition,
+          }
+        : null;
+      const target = openToken ?? removedTrigger ?? { doc, start: caret.start, end: caret.end };
+      const { start: from, end: to } = target;
 
       const chipSegment = { type: "chip", id: nextChipId(), chip } as const;
-      const afterChip = spliceSegments(doc, from, to, [chipSegment]);
+      const afterChip = spliceSegments(target.doc, from, to, [chipSegment]);
       const charAfter = toScanText(afterChip).slice(from + 1, from + 2);
       const needsSpace = charAfter !== " ";
       const nextDoc = needsSpace
@@ -619,7 +676,12 @@ const createEditorEngine = (getDependencies: () => EngineDependencies) => {
         : afterChip;
 
       const { maxLength } = getDependencies().options;
-      if (maxLength !== undefined && documentLength(nextDoc) > maxLength) return;
+      if (maxLength !== undefined && documentLength(nextDoc) > maxLength) {
+        if (target !== removedTrigger) return;
+        commandState = { ...CLOSED_COMMAND_STATE, dismissedAt: from };
+        applyDocument(target.doc, to, null);
+        return;
+      }
 
       focusEditor();
       applyDocument(nextDoc, from + (needsSpace ? 2 : 1), {
@@ -631,7 +693,10 @@ const createEditorEngine = (getDependencies: () => EngineDependencies) => {
     deleteTrigger: () => {
       if (!commandState.isOpen) return;
       focusEditor();
-      spliceAndApply(commandState.triggerStartPosition, commandState.triggerEndPosition, []);
+      const { triggerStartPosition: start, triggerEndPosition: end } = commandState;
+      const removed = { doc, start, end };
+      spliceAndApply(start, end, []);
+      removedTrigger = removed;
     },
     closeCommands,
     dismissCommands: () => {
@@ -746,8 +811,10 @@ export const useComposerEditor = (options: UseComposerEditorOptions): UseCompose
       engine.handleBlur();
     },
     onKeyDown: (event) => {
-      dependenciesRef.current.options.onKeyDown?.(event);
-      if (event.defaultPrevented) return;
+      const preventable = makeEventPreventable(event as PreventableEvent<typeof event>);
+      dependenciesRef.current.options.onKeyDown?.(preventable);
+      if (event.defaultPrevented || preventable.primitiveHandlerPrevented) return;
+      if (store.lists.handleKeyDown(preventable)) return;
       engine.handleKeyDown(event.nativeEvent);
       const isHandledByEngine = event.nativeEvent.defaultPrevented;
       if (isHandledByEngine) event.preventDefault();
